@@ -384,10 +384,19 @@ def _white_first(p, q, initial_white_odd):
     return (p.id % 2 == 1) == initial_white_odd
 
 
-def pair_round(players, last_round=False, rounds_played=None, initial_white_odd=True):
+def _pair_python(players):
+    try:
+        return _try_round(players, False)
+    except PairingError:
+        return _try_round(players, True)
+
+
+def pair_round(players, last_round=False, rounds_played=None, initial_white_odd=True,
+               solver=_pair_python):
     """
     Pair the next round. `players` are the SwissPlayers present in it.
     Returns ([(white, black), ...] in board order, bye player id or None).
+    `solver` picks the implementation; swissDutchNative.solver is the fast one.
     """
     if rounds_played is None:
         rounds_played = max((len(p.colors) for p in players), default=0)
@@ -396,10 +405,7 @@ def pair_round(players, last_round=False, rounds_played=None, initial_white_odd=
         # score is in half points, so "over 50% of the maximum" is score > rounds
         _prepare(p, rounds_played if last_round else None)
 
-    try:
-        pairs, bye = _try_round(players, False)
-    except PairingError:
-        pairs, bye = _try_round(players, True)
+    pairs, bye = solver(players)
 
     by_id = {p.id: p for p in players}
     boards = []

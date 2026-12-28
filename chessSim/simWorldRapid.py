@@ -32,6 +32,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from swissDutch import SwissPlayer, apply_round, pair_round
+from swissDutchNative import solver
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "worldRapid2026.json")
 
@@ -156,25 +157,32 @@ def _init(ctx):
     _CTX.update(ctx)
 
 
-def simulate_one(seed):
-    rng = random.Random(seed)
-    rating, params, total = _CTX["rating"], _CTX["params"], _CTX["rounds"]
-    by_id = {i: p.copy() for i, p in _CTX["by_id"].items()}
-    log = {i: list(v) for i, v in _CTX["log"].items()}
-    active = _CTX["active"]
-    done = _CTX["done"]
+def finish_swiss(ctx, rng):
+    """Play out the remaining Swiss rounds. Returns (players by id, opponents played)."""
+    rating, params, total = ctx["rating"], ctx["params"], ctx["rounds"]
+    by_id = {i: p.copy() for i, p in ctx["by_id"].items()}
+    log = {i: list(v) for i, v in ctx["log"].items()}
+    active = ctx["active"]
+    done = ctx["done"]
 
-    if _CTX["pending"]:
-        rnd = _CTX["pending"]
+    if ctx["pending"]:
+        rnd = ctx["pending"]
         games = [(w, b, _play(w, b, rating, params, rng) if r is None else r)
                  for w, b, r in rnd["games"]]
         _apply(by_id, log, rnd, games)
         done += 1
     for r in range(done, total):
         boards, bye = pair_round([by_id[i] for i in active], last_round=r == total - 1,
-                                 rounds_played=r)
+                                 rounds_played=r, solver=solver)
         games = [(w, b, _play(w, b, rating, params, rng)) for w, b in boards]
         _apply(by_id, log, {"bye": bye}, games)
+    return by_id, log
+
+
+def simulate_one(seed):
+    rng = random.Random(seed)
+    rating, params, total = _CTX["rating"], _CTX["params"], _CTX["rounds"]
+    by_id, log = finish_swiss(_CTX, rng)
 
     top = max(p.score for p in by_id.values())
     tied = [i for i, p in by_id.items() if p.score == top]
@@ -185,14 +193,14 @@ def simulate_one(seed):
     return tied[0], tied, top
 
 
-def build_context(data, fit_scale=False):
+def build_context(data, fit_scale=False, params=None):
     by_id, log, fit, pending = load_state(data)
     done = len(data["rounds"]) - (pending is not None)
     return {
         "by_id": by_id, "log": log, "pending": pending, "done": done,
         "rating": {p["id"]: p["rating"] for p in data["players"]},
         "active": [i for i in by_id if i not in set(data.get("withdrawn", []))],
-        "rounds": data["total_rounds"], "params": fit_model(fit, fit_scale), "n_fit": len(fit),
+        "rounds": data["total_rounds"], "params": params or fit_model(fit, fit_scale), "n_fit": len(fit),
     }
 
 

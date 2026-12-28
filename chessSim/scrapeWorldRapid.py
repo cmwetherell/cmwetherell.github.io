@@ -1,8 +1,9 @@
 """
-Snapshot the FIDE World Rapid Championship (players, ratings, every round's
-pairings and results) from chess-results.com into data/worldRapid2026.json.
+Snapshot a World Rapid or Blitz Championship (players, ratings, every round's
+pairings and results) from chess-results.com. Default: data/worldRapid2026.json.
 
     python chessSim/scrapeWorldRapid.py [--tnr 1562607] [--out PATH]
+    python chessSim/scrapeWorldRapid.py --tnr 1562609 --out chessSim/data/worldBlitz2026.json
 
 A round that is paired but not finished is kept, with null results, so the
 simulator uses its real pairings.
@@ -47,20 +48,24 @@ def clean(name):
 def parse_players(tbls):
     t = max(tbls, key=len)
     return [{"id": int(r["No."]), "name": clean(r["Name"]), "rating": int(r["Rtg"]),
-             "fed": r["FED"]} for _, r in t.iterrows()]
+             "fed": r.get("FED")} for _, r in t.iterrows()]
 
 
 def parse_round(tbls):
     """Returns (round, {player: halfpoints before the round}) or None if not paired yet."""
     t = max(tbls, key=len)
-    if t.shape[1] < 16 or len(t) < 10 or str(t.iloc[0, 0]) != "Bo.":
+    head = [str(x) for x in t.iloc[0]]
+    if len(t) < 10 or head[0] != "Bo.":
         return None
+    # FED and PGN columns come and go, so go by the header
+    res_at, black = head.index("Result"), head.index("Black")
+    w_no, b_no = head.index("No."), len(head) - 1 - head[::-1].index("No.")
     rnd = {"games": [], "bye": None, "unplayed": [], "absent": []}
     before = {}
     for row in t.iloc[1:].itertuples(index=False):
-        w, res, opp = int(row[1]), row[8], str(row[11]).strip()
+        w, res, opp = int(row[w_no]), row[res_at], str(row[black]).strip()
         res = None if pd.isna(res) else str(res).strip()
-        before[w] = half(row[7])
+        before[w] = half(row[res_at - 1])
         if opp in ("bye", "not paired"):
             pts = half(res) if res else 0
             # the bye of a round in progress has no result yet
@@ -71,8 +76,8 @@ def parse_round(tbls):
                 if opp == "not paired":
                     rnd["absent"].append(w)
             continue
-        b = int(row[15])
-        before[b] = half(row[9])
+        b = int(row[b_no])
+        before[b] = half(row[res_at + 1])
         if not res:
             rnd["games"].append([w, b, None])
             continue
@@ -89,12 +94,14 @@ def parse_round(tbls):
 def scrape(tnr):
     tbls, html = tables(tnr, 0)
     players = parse_players(tbls)
-    total = int(re.search(r"Number of rounds</td>\s*<td[^>]*>\s*(\d+)", html).group(1))
+    # the details block is hidden for finished events: there, take all rounds found
+    total = re.search(r"Number of rounds</td>\s*<td[^>]*>\s*(\d+)", html)
+    total = int(total.group(1)) if total else None
     name = re.search(r"<h2>\s*(.*?)\s*</h2>", html, re.S)
     data = {"name": re.sub(r"<.*?>", "", name.group(1)) if name else "World Rapid", "tnr": tnr,
             "total_rounds": total, "players": players, "rounds": [], "withdrawn": []}
     score = {p["id"]: 0 for p in players}
-    for rd in range(1, total + 1):
+    for rd in range(1, (total or 30) + 1):
         parsed = parse_round(tables(tnr, 2, rd)[0])
         if parsed is None:
             break
@@ -115,6 +122,7 @@ def scrape(tnr):
         data["withdrawn"] = rnd.pop("absent")       # as of the latest paired round
         if any(g[2] is None for g in rnd["games"]):
             break
+    data["total_rounds"] = total or len(data["rounds"])
     return data
 
 
