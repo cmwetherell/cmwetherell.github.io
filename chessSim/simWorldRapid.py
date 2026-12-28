@@ -196,6 +196,28 @@ def build_context(data, fit_scale=False):
     }
 
 
+def fix_results(ctx, data, specs):
+    """
+    Force results in the round being played. specs: ["Carlsen=draw", "Sarana=win"],
+    from that player's point of view.
+    """
+    points = {"win": 2, "draw": 1, "loss": 0}
+    if specs and not ctx["pending"]:
+        raise SystemExit("--fix needs a round that is paired but unfinished")
+    for spec in specs:
+        name, _, res = spec.partition("=")
+        ids = [p["id"] for p in data["players"] if name.lower() in p["name"].lower()]
+        if len(ids) != 1 or res not in points:
+            raise SystemExit(f"--fix {spec!r}: need one matching player and win/draw/loss")
+        game = next((g for g in ctx["pending"]["games"] if ids[0] in g[:2]), None)
+        if game is None:
+            raise SystemExit(f"--fix {spec!r}: not paired this round")
+        value = points[res] if game[0] == ids[0] else 2 - points[res]
+        if game[2] not in (None, value):
+            raise SystemExit(f"--fix {spec!r}: contradicts a result already in or fixed")
+        game[2] = value
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("-n", type=int, default=1000)
@@ -205,12 +227,15 @@ def main():
     ap.add_argument("--data", default=DATA)
     ap.add_argument("--calibrate", action="store_true",
                     help="also fit how much a rating gap is worth in this event")
+    ap.add_argument("--fix", action="append", default=[], metavar="NAME=win|draw|loss",
+                    help="force a result in the current round (repeatable)")
     ap.add_argument("--out", help="write all win counts to this JSON file")
     args = ap.parse_args()
 
     with open(args.data) as f:
         data = json.load(f)
     ctx = build_context(data, args.calibrate)
+    fix_results(ctx, data, args.fix)
     adv, d0, _, scale = ctx["params"]
     print(f"{data['name']}: {ctx['done']}/{ctx['rounds']} rounds complete"
           f"{', next round part-played or paired' if ctx['pending'] else ''}; "
